@@ -1,0 +1,27 @@
+name: Offline Python regression tests
+on:
+  push:
+    branches: ["hardening/security-and-reliability"]
+  pull_request:
+    branches: ["main"]
+permissions:
+  contents: read
+jobs:
+  offline-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: python -m pip install -r slife_src/requirements.txt
+      - name: Run offline regression suite
+        working-directory: slife_src
+        env:
+          GROQ_API_KEY: ''
+          OPENROUTER_API_KEY: ''
+          OPENAI_API_KEY: ''
+          TOGETHER_API_KEY: ''
+        run: python -m unittest discover -s tests -v
