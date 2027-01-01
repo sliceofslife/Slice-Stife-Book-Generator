@@ -1,0 +1,31 @@
+name: Free router offline tests
+on:
+  push:
+    branches: [feature/free-model-router]
+  pull_request:
+    paths:
+      - 'slife_src/slife_engine/free_router.py'
+      - 'slife_src/slife_engine/router_integration.py'
+      - 'slife_src/launch_free_router.py'
+      - 'slife_src/free_router_cli.py'
+      - 'slife_src/tests/test_free_router*.py'
+      - 'slife_src/tests/test_router_integration.py'
+      - '.github/workflows/free-router-tests.yml'
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: slife_src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run offline router tests without API keys
+        env:
+          GROQ_API_KEY: ''
+          OPENROUTER_API_KEY: ''
+        run: |
+          python -m unittest discover -s tests -p 'test_free_router*.py' -v
+          python -m unittest discover -s tests -p 'test_router_integration.py' -v
