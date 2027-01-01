@@ -42,7 +42,7 @@
   "user_agent": "SlifeStrifePublishing/1.0 (+contact: slife@example.com)",
   "timeout": 8,
   "rate_limit": 0.3,
-  "openrouter_api_key": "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",
+  "openrouter_api_key": "",
   "setup_complete": true,
   "second_api_prompt_done": true
 }
