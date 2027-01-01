@@ -134,6 +134,8 @@ class App(tk.Tk):
         ttk.Button(afr, text="Book Bible", command=self.view_bible).pack(side="left", padx=4)
         ttk.Button(afr, text="Export last book", command=self.do_export).pack(side="left", padx=4)
         ttk.Button(afr, text="QC last book", command=self.review).pack(side="left", padx=4)
+        ttk.Button(afr, text="Export Diagnostic Report", command=self.export_diagnostics).pack(
+            side="left", padx=4)
 
         
         # ---- Illustration Studio (cover last, optional chapter art) ----
@@ -187,6 +189,21 @@ class App(tk.Tk):
             wraplength=860,
         ).pack(anchor="w")
 
+
+        # Live progress, based on completed chapter checkpoints.
+        self.progress_label = ttk.Label(self, text="Ready to generate")
+        self.progress_label.pack(fill="x", padx=12, pady=(6, 0))
+        self.progress_value = tk.DoubleVar(value=0)
+        self.progress_bar = ttk.Progressbar(self, variable=self.progress_value,
+                                            maximum=100, mode="determinate")
+        self.progress_bar.pack(fill="x", padx=12, pady=3)
+        self.progress_pct = ttk.Label(self, text="0%")
+        self.progress_pct.pack(anchor="e", padx=12)
+        self._progress_dir = None
+        self._progress_active = False
+        self._progress_finished = False
+        self._progress_start = None
+        self.after(500, self._progress_tick)
 
         # Status / log
         self.book_text = scrolledtext.ScrolledText(self, height=10, wrap="word")
@@ -275,12 +292,67 @@ class App(tk.Tk):
             try:
                 fn()
             except Exception as e:
-                self.after(0, lambda: self._log(f"ERROR: {type(e).__name__}: {e}"))
-                self.after(0, lambda: messagebox.showerror("Error", str(e)))
+                import traceback
+                tb = traceback.format_exc()
+                msg = f"{type(e).__name__}: {e}"
+
+                def fail():
+                    # release the duplicate-run guard so the user can try again
+                    self._progress_active = False
+                    self._progress_finished = False
+                    try:
+                        self.progress_label.config(text="Stopped with an error — see log")
+                    except Exception:
+                        pass
+                    self._log("ERROR: " + msg)
+                    print(tb, flush=True)
+                    messagebox.showerror("Error", msg)
+
+                self.after(0, fail)
 
         threading.Thread(target=wrap, daemon=True).start()
 
+    def _progress_tick(self):
+        # Tk widgets are updated only from this main-thread callback.
+        if self._progress_active:
+            from time import monotonic
+            elapsed = int(monotonic() - self._progress_start) if self._progress_start else 0
+            if self._progress_finished:
+                self.progress_value.set(100)
+                done_txt = getattr(self, "_progress_status", "") or "Book generated"
+                self.progress_label.config(text=f"{done_txt} | {elapsed // 60}m {elapsed % 60}s")
+                self.progress_pct.config(text="100%")
+                self._progress_active = False
+            else:
+                files = []
+                if self._progress_dir:
+                    files = sorted(self._progress_dir.glob("chapter_[0-9][0-9].md"))
+                completed = sum(1 for f in files if f.is_file() and f.stat().st_size > 200)
+                total = max(1, int(load_settings().get("chapters_per_book", 12)))
+                if completed:
+                    pct = min(95, 15 + int(80 * min(completed, total) / total))
+                    label = f"Writing book: {completed}/{total} chapters saved"
+                elif self._progress_dir:
+                    pct = 10
+                    label = "Preparing outline and first chapter"
+                else:
+                    pct = 0
+                    label = "Researching market and choosing a book concept"
+                self.progress_value.set(pct)
+                self.progress_pct.config(text=f"{pct}%")
+                self.progress_label.config(text=f"{label} | {elapsed // 60}m {elapsed % 60}s elapsed")
+        self.after(1000, self._progress_tick)
+
     def generate_one(self):
+        from time import monotonic
+        if self._progress_active:
+            self._log("Generation already running. Please wait.")
+            return
+        self._progress_active = True
+        self._progress_finished = False
+        self._progress_dir = None
+        self._progress_start = monotonic()
+        self._log("Starting market research...")
         def work():
             chain = llm.require_api()
             self.after(0, lambda: self._log("API chain: " + " -> ".join(chain)))
@@ -341,6 +413,12 @@ class App(tk.Tk):
                     f"(expand_passes={s.get('expand_passes', 1)}) — this takes time…"
                 ),
             )
+            try:
+                warns = llm.check_daily_capacity(int(r.get("estimated_calls", 0)))
+            except Exception:
+                warns = []
+            for w in warns:
+                self.after(0, lambda w=w: self._log("LIMIT WARNING: " + w))
             spec, _ = manuscript.build_book(niche["genre"], niche["name"])
             # attach research colour for originality brief
             spec_dict = spec.to_dict()
@@ -348,6 +426,7 @@ class App(tk.Tk):
             spec_dict["niche"] = niche.get("name") or spec_dict.get("niche")
             safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in spec.title.lower())
             cache_dir = DATA / "chapters" / safe
+            self._progress_dir = cache_dir
             spec, text = llm.generate_book_llm(spec_dict, cache_dir)
             if getattr(spec, "word_count", 0) < 500:
                 raise RuntimeError(
@@ -359,14 +438,22 @@ class App(tk.Tk):
 
             # QC
             report = qc.check(text, spec)
-            qc.report({spec.title: report}, OUT / "qa_report.md")
+            qc.report({spec.title: report}, OUT / "qa_report.md", also_to=cache_dir)
+            status = getattr(spec, "generation_status", "complete")
+            problems = getattr(spec, "generation_problems", []) or []
 
             def show():
+                self._progress_status = (
+                    "Book complete" if status == "complete" else "Finished WITH DEFICIENCIES")
+                self._progress_finished = True
                 self.book_text.delete("1.0", "end")
                 self.book_text.insert(
                     "end",
                     f"{spec.title} ({spec.genre})\n"
+                    f"Status: {status.upper()}\n"
                     f"{spec.word_count} words · QC {'PASS' if report.get('passed') else 'ISSUES'}\n"
+                    + ("".join(f"  - {p}\n" for p in problems[:8]))
+                    + f"Diagnostics: data/chapters/{safe}/diagnostics/generation_report.md\n"
                     f"{spec.narrator}\n{spec.structure}\n\n"
                     f"Saved under data/chapters/{safe}/ and ready for Export.",
                 )
@@ -378,6 +465,25 @@ class App(tk.Tk):
             self.after(0, show)
 
         self.run_bg(work)
+
+    def export_diagnostics(self):
+        """Bundle the last book's Production Black Box into one shareable report."""
+        from slife_engine import blackbox
+        books = self.state.get("books") or []
+        if books:
+            book_dir = Path(books[0][2]).parent
+        else:
+            dirs = [d for d in (DATA / "chapters").glob("*") if (d / "diagnostics").exists()]
+            if not dirs:
+                self._log("No diagnostics yet — generate a book first.")
+                return
+            book_dir = max(dirs, key=lambda d: (d / "diagnostics").stat().st_mtime)
+        try:
+            path = blackbox.export_diagnostic_report(book_dir)
+            self._log(f"Diagnostic report saved: {path}")
+            messagebox.showinfo("Diagnostic report", f"Saved to:\n{path}")
+        except Exception as e:
+            self._log(f"Diagnostic export failed: {e}")
 
     def review(self):
         if not self.state.get("books"):

@@ -106,14 +106,18 @@ def resolve(length: int, detail: int, polish: int, research: int, genre: str | N
 
     chapters = 12 if target_words < 35000 else (14 if target_words < 55000 else 16)
     words_ch = max(900, target_words // chapters)
-    # token budget per draft call (OpenRouter needs headroom; chapter body still multi-pass)
-    max_tokens = 900 if words_ch < 2000 else 900
+    # Chapters are written in appended segments of `segment_words` (default 900).
+    # Token budget is per segment: ~1.6 tokens/word + headroom to finish the sentence.
+    seg_words = int(load_settings().get("segment_words", 900) or 900)
+    segments_per_ch = max(1, -(-words_ch // seg_words))
+    max_tokens = int(seg_words * 1.6) + 200
 
     D, P, R = DETAIL[detail], POLISH[polish], RESEARCH[research]
     expand_passes = D["expand_passes"]
     do_polish = P["polish"]
     do_continuity = P["continuity"]
-    calls_per_ch = 1 + expand_passes + (1 if do_polish else 0)
+    # segments to write + polish chunks (~700 words each) when polishing
+    calls_per_ch = segments_per_ch + (max(1, -(-words_ch // 700)) if do_polish else 0)
     total_calls = 1 + chapters * calls_per_ch + chapters + (1 if do_continuity else 0) + 1  # +originality brief
 
     return {
@@ -126,6 +130,7 @@ def resolve(length: int, detail: int, polish: int, research: int, genre: str | N
         "band_high": hi,
         "words_per_chapter": words_ch,
         "max_tokens": max_tokens,
+        "segments_per_chapter": segments_per_ch,
         "expand_passes": expand_passes,
         "expand_chapters": expand_passes > 0,
         "polish": do_polish,
@@ -174,10 +179,19 @@ def estimate_minutes(resolved: dict, backends: list[str] | None = None) -> dict:
     profiles = [API_PROFILES.get(b, API_PROFILES["openrouter"]) for b in backends]
     primary = profiles[0]
     # Time against primary; extra APIs only scale wait slightly (failover, not parallel write)
-    wait = primary["wait_between"] * wait_scale
+    # Use the user's ACTUAL pause setting (one source of truth), not the profile table.
+    configured = s.get("otpm_wait_seconds")
+    if str(s.get("pacing", "auto")).lower() == "auto":
+        base_wait = {"groq": 8.0, "openrouter": 4.0}.get(backends[0], 2.0)
+    else:
+        base_wait = primary["wait_between"] if configured in (None, "") else float(configured)
+    wait = base_wait * wait_scale
     per_call = primary["seconds_per_call"]
     calls = resolved["estimated_calls"]
-    heavy = resolved["chapters"] * (1 + resolved["expand_passes"] + (1 if resolved["polish"] else 0))
+    heavy = resolved["chapters"] * resolved.get(
+        "segments_per_chapter", 1 + resolved["expand_passes"]) + (
+        resolved["chapters"] * max(1, -(-resolved["words_per_chapter"] // 700)) if resolved["polish"] else 0)
+    heavy = min(heavy, calls)
     light = max(0, calls - heavy)
     seconds = heavy * (per_call + wait) + light * (per_call + min(wait, 10))
     if all(p.get("otpm") is None for p in profiles):
@@ -209,7 +223,7 @@ def estimate_minutes(resolved: dict, backends: list[str] | None = None) -> dict:
         "summary": (
             f"~{round(minutes * 0.85)}–{round(minutes * 1.35)} min · "
             f"~{resolved['target_words']} words (floor {resolved['qc_floor']}) · "
-            f"~{calls} model calls · {apis_hint}"
+            f"~{calls} model calls · pause {round(wait)}s between calls · {apis_hint}"
         ),
     }
 

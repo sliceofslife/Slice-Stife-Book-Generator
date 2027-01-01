@@ -8,10 +8,8 @@ from slife_engine import market, manuscript, bible, illustrations, qc, export, l
 def main(num_books: int = 1):
     print("1/6 Market research...")
     results, errors = market.research_all()
-    print(
-        f"   google={len(results['google'])} kobo={len(results['kobo'])} "
-        f"amazon={len(results['amazon'])} errors={errors}"
-    )
+    counts = {k: len(v) for k, v in results.items() if isinstance(v, (list, tuple))}
+    print(f"   sources={counts} status={errors}")
     niches = market.select_niches(results)
     for n in niches:
         print(f"   SELECTED: {n['genre']} — {n['name']} (demand {n['demand_score']})")
@@ -32,8 +30,6 @@ def main(num_books: int = 1):
         print(f"   Writing {spec.title}…")
         spec, text = llm.generate_book_llm(spec.to_dict(), DATA / "chapters" / safe)
         full = DATA / "chapters" / safe / "full.md"
-        full.parent.mkdir(parents=True, exist_ok=True)
-        full.write_text(text, encoding="utf-8")
         books.append((spec, text, str(full)))
         notes = DATA / "chapters" / safe / "continuity_notes.txt"
         if notes.exists():
@@ -42,13 +38,16 @@ def main(num_books: int = 1):
     for spec, text, _ in books:
         ok, msg = bible.add_book(spec.to_dict())
         bible.update_status(spec.title, "draft")
-        print(f"   {spec.title}: {spec.word_count} words, bible={msg}")
+        print(f"   {spec.title}: {spec.word_count} words, status="
+              f"{getattr(spec, 'generation_status', '?')}, bible={msg}")
 
     print("3/6 Quality control...")
     results_qc = {}
     for spec, text, _ in books:
         r = qc.check(text, spec)
         results_qc[spec.title] = r
+        safe_dir = DATA / "chapters" / "".join(c if c.isalnum() or c in "-_" else "_" for c in spec.title.lower())
+        qc.report({spec.title: r}, OUT / "qa_report.md", also_to=safe_dir)
         print(f"   {spec.title}: {'PASS' if r['passed'] else 'ISSUES'} ({r['word_count']} words)")
         for i in r["issues"]:
             print(f"      - {i}")

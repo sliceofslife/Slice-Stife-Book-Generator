@@ -33,13 +33,29 @@ DEFAULTS = {
     "max_image_calls": 30,
     # Multi-pass chapter expansion (write → expand → polish). Costs more OTPM time.
     "expand_chapters": True,
+    # Pause between calls only used when "pacing" is "fixed".
     "otpm_wait_seconds": 70,
+    # "auto": read each provider's live rate-limit info and wait only when needed.
+    "pacing": "auto",
     "effort_length": 2,
     "effort_detail": 2,
     "effort_polish": 2,
     "effort_research": 2,
     "expand_passes": 1,
-    "chapter_max_tokens": 900,
+    "chapter_max_tokens": 1640,
+    # Chapters are written in appended segments of this many words per model call.
+    "segment_words": 900,
+    # Polish keeps a revised passage only if it is at least this fraction of the original length.
+    "polish_min_ratio": 0.95,
+    # Whole-book length gate: maximum extra rounds of lengthening the shortest chapters.
+    "max_gate_rounds": 4,
+    # Extend existing short chapter files (originals are backed up first). Off by default.
+    "extend_existing": False,
+    # Optional tokens-per-minute limits per provider, e.g. {"groq": 6000}. When set for the
+    # provider in use, pauses are sized to the last call instead of otpm_wait_seconds.
+    "otpm_limits": {},
+    # Save a copy of each chapter after every pass in diagnostics/snapshots/.
+    "diagnostic_snapshots": True,
     "chapter_target_words": 750,
     "do_polish": True,
     "do_continuity": True,
