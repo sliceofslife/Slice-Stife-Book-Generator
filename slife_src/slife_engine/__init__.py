@@ -1,3 +1,0 @@
-"""SLIFE STRIFE AUTONOMOUS PUBLISHING ENGINE V1."""
-__version__ = "1.6.0"
-AUTHOR = "Slife Strife"

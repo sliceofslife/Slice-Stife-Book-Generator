@@ -1,0 +1,8 @@
+{
+  "name": "Slife Strife Publishing Engine",
+  "description": "AI-powered book research, writing, illustration, quality control, diagnostics, and publishing pack studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
